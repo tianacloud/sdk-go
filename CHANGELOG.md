@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.5.0
+
+- Add `cron.HandlerFunc` for signed scheduled and manual Function calls. Verify
+  the local target, HTTP request and trigger time before running the handler.
+  Handlers receive the original JSON body and can use `run_id` for deduplication.
+
 ## v1.3.1
 
 - Preserve `412 / INSTANCE_DISABLED` on CONNECT and resource requests without retry.

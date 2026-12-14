@@ -267,3 +267,19 @@ Both reuse Gateway–Agent v4. Consumers must pin a published module revision co
 CONNECT to a disabled instance returns `*tiana.Error` with `Status == 412` and
 `Code == "INSTANCE_DISABLED"`. `Retryable()` is false; enable the instance before
 requesting another connection. Resource clients preserve the same typed error.
+
+## Scheduled Function callbacks
+
+Wrap the route that accepts scheduled calls with `cron.HandlerFunc` from
+`github.com/tianacloud/sdk-go/cron`. The wrapper uses the Function runtime's
+public keys and instance identity. It checks the POST method, escaped path,
+raw body and trigger timestamp before passing the original body to your handler.
+Invalid requests receive HTTP 403 with `CRON_SIGNATURE_INVALID`.
+
+```go
+http.HandleFunc("/scheduled", cron.HandlerFunc(handleReport))
+```
+
+Decode `run_id` inside the handler and persist it with the business update
+to deduplicate repeated deliveries. A task and its scheduled minute share one
+ID. Manual calls have distinct IDs. The timestamp tolerance is 180 seconds.
