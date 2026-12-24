@@ -91,7 +91,8 @@ impl PublicConnectService for RuntimeService {
                 gateway_protocol::route::BranchId::new("main").unwrap(),
                 hello_revision,
             )
-            .with_channel(channel);
+            .with_channel(channel)
+            .with_response_metering(request.meter_response());
             let key = RuntimeLocateKey {
                 branch_id: gateway_services::BranchId::new("main").unwrap(),
                 runtime_address,
@@ -100,6 +101,7 @@ impl PublicConnectService for RuntimeService {
             };
             let orchestration_request = OrchestrationRequest {
                 channel,
+                meter_response: request.meter_response(),
                 resolve: ResolvePolicyRequest {
                     http_control: false,
                     request_id: request_id.clone(),
@@ -271,6 +273,7 @@ async fn main() {
                     gateway_protocol::route::BranchId::new("main").unwrap(),
                     gateway_protocol::route::RouteRevision::new(ROUTE_REVISION).unwrap(),
                 );
+                let expected = expected.with_response_metering(true);
                 let mut hello = vec![0; expected.encoded_len()];
                 if stream.read_exact(&mut hello).await.is_err() {
                     return;

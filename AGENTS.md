@@ -295,7 +295,7 @@ inputs before dialing; nil Network in Gateway/fetch preserves direct behavior.
 SDK constructors do not read environment, files or credentials. Use pinned
 x/net httpproxy and SOCKS5 with context cancellation; share a bounded HTTP
 CONNECT adapter for native streams. Preserve original SNI, verified TLS/H2,
-pre-200 barriers, request identities, stream ownership and no replay/fallback.
+pre-200 barriers, request identities, stream ownership and no replay or direct fallback after a proxy failure.
 Both socks5 schemes use remote target DNS. Proxy credentials stay in the outer
 handshake; errors retain only safe classifications/status and context sentinels.
 Policy owns no pools and is concurrent; clients own returned sockets. CONNECT
@@ -308,3 +308,14 @@ SDK publication before updating its public dependency pin.
 Config.Port keeps the logical network port separate from physical DialAddress
 and fixed Gateway CONNECT authority 443; an empty Port means 443. Preserve
 this distinction in NO_PROXY, including resource and SQLite adapters.
+
+## Native CONNECT transport
+
+Use the same outbound policy for HTTP/1.1 WSS as for H2. ForceWSS is explicit.
+Auto tries WSS once on missing h2, a no-application-protocol TLS alert, a remote
+HTTP_1_1_REQUIRED refusal of an unaccepted stream, or CONNECT 405/501 without
+Tiana headers. A target H2 CONNECT 404 qualifies only when the response ends
+on its initial headers and contains only Server: envoy and optional Date.
+Protect the success barrier and never replay application bytes.
+OnTransport reports only route and reason. Check the contracts snapshot and
+both transports with a matching Gateway before publication.

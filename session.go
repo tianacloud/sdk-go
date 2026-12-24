@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,7 @@ type frameWrite struct {
 }
 
 type session struct {
+	transport, reason             string
 	mu                            sync.Mutex
 	conn                          net.Conn
 	cfg                           Config
@@ -350,6 +352,9 @@ func (s *session) readLoop() {
 			if t := s.streams[f.StreamID]; t != nil {
 				e := failure(HTTP2, "stream reset", t.committed)
 				e.Unprocessed = !t.committed && f.ErrCode == http2.ErrCodeRefusedStream
+				if f.ErrCode == http2.ErrCodeHTTP11Required {
+					e.fallback = "http_1_1_required"
+				}
 				t.failLocked(e)
 				delete(s.streams, t.id)
 				s.signalLocked()
@@ -362,6 +367,9 @@ func (s *session) readLoop() {
 				if id > f.LastStreamID {
 					e := failure(HTTP2, "GOAWAY excluded stream", t.committed)
 					e.Unprocessed = !t.committed
+					if f.ErrCode == http2.ErrCodeHTTP11Required {
+						e.fallback = "http_1_1_required"
+					}
 					t.failLocked(e)
 					delete(s.streams, id)
 				}
@@ -460,6 +468,22 @@ func (s *session) headers(f *http2.MetaHeadersFrame) {
 	if status != 200 {
 		e := failure(Gateway, "CONNECT rejected", false)
 		e.Status = status
+		// Envoy's empty route miss ends the stream on the CONNECT headers.
+		// Any additional field (including a Tiana rejection) rules it out.
+		_, dated := values["date"]
+		if status == 404 && f.StreamEnded() && values["server"] == "envoy" &&
+			(len(values) == 2 || len(values) == 3 && dated) {
+			e.fallback = "connect_envoy_404"
+		}
+		if status == 405 || status == 501 {
+			e.fallback = "connect_rejected"
+			for key := range values {
+				if strings.HasPrefix(key, "tiana-") {
+					e.fallback = ""
+					break
+				}
+			}
+		}
 		if validErrorCode(values["tiana-error-code"]) {
 			e.Code = values["tiana-error-code"]
 		}

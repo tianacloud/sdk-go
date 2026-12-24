@@ -37,6 +37,7 @@ type Error struct {
 	RetryAfter  time.Duration
 	Unprocessed bool
 	RequestID   string
+	fallback    string
 	message     string
 	cause       error
 }

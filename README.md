@@ -192,7 +192,7 @@ distinguish compute/storage exhaustion.
 
 `Committed` records an observed complete 200 response, including a malformed
 success envelope. A subsequent failure has an unknown inner session outcome.
-The CONNECT client never reconnects or replays an operation automatically. `Unprocessed`
+The CONNECT client never replays an accepted operation. `Unprocessed`
 is separate from `Retryable()`: retryability requires a 1–60,000 ms hint and
 one of `429/CONNECTION_LIMIT`, `503/POLICY_UNAVAILABLE`,
 `503/INSTANCE_UNAVAILABLE` or `504/ACTIVATION_TIMEOUT`, before commit.
@@ -283,3 +283,19 @@ http.HandleFunc("/scheduled", cron.HandlerFunc(handleReport))
 Decode `run_id` inside the handler and persist it with the business update
 to deduplicate repeated deliveries. A task and its scheduled minute share one
 ID. Manual calls have distinct IDs. The timestamp tolerance is 180 seconds.
+
+## Native transport
+
+The client prefers direct TLS 1.3 and HTTP/2. Before CONNECT succeeds it can
+try one HTTP/1.1 WebSocket upgrade for missing h2 negotiation, an explicit
+HTTP/1.1 requirement or a 405/501 method rejection without Tiana headers.
+For a target HTTP/2 CONNECT 404, only a response ending on the headers with
+`server: envoy` and optionally `date` qualifies. Other fields, a body, or a 404
+from an outer proxy or application leave the error unchanged.
+Both TLS layers verify the Endpoint. Only the inner CONNECT carries credentials.
+Certificate, authentication, permission and generic network errors do not
+trigger this switch. Accepted streams and application data are never replayed.
+Use `Config.OnTransport` to observe attempts including failed handshakes and `Config.ForceWSS` for explicit selection.
+
+The test snapshot of `http/native-tunnel.json` is from Tiana contracts
+`v0.124.0-native-tunnel.1` (SHA-256 `1ada566a9526e4fb262008132523899783c114cf4b1ff4e6bdd3d0a88a6588c6`).

@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +38,12 @@ type Config struct {
 	// OnRequestID receives the connection identity before network I/O.
 	// Calls may be concurrent; keep the callback brief. Panics are ignored.
 	OnRequestID func(string)
+	// ForceWSS skips direct H2 negotiation. Both TLS layers remain verified.
+	ForceWSS bool
+	// OnTransport reports each attempted transport, including failed setup,
+	// and the reason for choosing WSS.
+	// Calls may be concurrent. No addresses, credentials or peer text are included.
+	OnTransport func(transport, reason string)
 }
 
 func (Config) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "tiana.Config([REDACTED])") }
@@ -143,7 +148,27 @@ func (c *Client) Connect(ctx context.Context, profile Profile) (*Tunnel, error) 
 			c.cfg.OnRequestID(requestID)
 		}()
 	}
-	s, err := c.getSession(ctx)
+	if c.cfg.ForceWSS {
+		return c.connect(ctx, profile, requestID, "manual")
+	}
+	t, err := c.connect(ctx, profile, requestID, "")
+	if reason := fallbackReason(err); reason != "" && ctx.Err() == nil && c.ctx.Err() == nil {
+		return c.connect(ctx, profile, requestID, reason)
+	}
+	return t, err
+}
+
+func (c *Client) connect(ctx context.Context, profile Profile, requestID, reason string) (*Tunnel, error) {
+	s, err := c.getSession(ctx, reason)
+	if c.cfg.OnTransport != nil {
+		route := "h2"
+		if s != nil {
+			route, reason = s.transport, s.reason
+		} else if reason != "" {
+			route = "wss"
+		}
+		func() { defer func() { _ = recover() }(); c.cfg.OnTransport(route, reason) }()
+	}
 	if err != nil {
 		var connectionError *Error
 		if errors.As(err, &connectionError) {
@@ -163,6 +188,11 @@ func (c *Client) Connect(ctx context.Context, profile Profile) (*Tunnel, error) 
 	}
 	s.mu.Lock()
 	err = t.err
+	if typed, ok := err.(*Error); ok && s.transport == "wss" && typed.fallback != "" {
+		e := *typed
+		e.fallback = ""
+		err = &e
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, err
@@ -170,7 +200,7 @@ func (c *Client) Connect(ctx context.Context, profile Profile) (*Tunnel, error) 
 	return t, nil
 }
 
-func (c *Client) getSession(ctx context.Context) (*session, error) {
+func (c *Client) getSession(ctx context.Context, reason string) (*session, error) {
 	select {
 	case c.gate <- struct{}{}:
 	case <-ctx.Done():
@@ -196,8 +226,15 @@ func (c *Client) getSession(ctx context.Context) (*session, error) {
 	c.sessions = live
 	if s := c.current; s != nil {
 		s.mu.Lock()
+		if reason != "" && s.transport == "h2" {
+			s.draining = true
+		}
 		usable := s.err == nil && !s.draining
+		idle := s.draining && len(s.streams) == 0
 		s.mu.Unlock()
+		if idle {
+			s.shutdown(failure(Closed, "drained connection", false))
+		}
 		if usable {
 			c.mu.Unlock()
 			return s, nil
@@ -212,49 +249,20 @@ func (c *Client) getSession(ctx context.Context) (*session, error) {
 	stop := context.AfterFunc(c.ctx, cancel)
 	defer stop()
 	defer cancel()
-	var conn net.Conn
-	var err error
-	if c.cfg.Network == nil {
-		conn, err = (&net.Dialer{}).DialContext(dialCtx, "tcp", c.cfg.DialAddress)
-	} else {
-		conn, err = c.cfg.Network.DialTunnel(dialCtx, outbound.Target{URL: &url.URL{Scheme: "https", Host: net.JoinHostPort(c.cfg.Endpoint, c.cfg.Port)}, DialAddress: c.cfg.DialAddress})
-	}
+	tlsConn, err := c.openTLS(dialCtx, reason != "")
 	if err != nil {
-		if dialCtx.Err() != nil {
-			return nil, contextFailure(dialCtx.Err(), false)
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			return nil, contextFailure(context.DeadlineExceeded, false)
-		}
-		if errors.Is(err, context.Canceled) {
-			return nil, contextFailure(context.Canceled, false)
-		}
-		var proxyError *outbound.Error
-		if errors.As(err, &proxyError) {
-			failure := failure(Proxy, "proxy establishment failed", false)
-			failure.ProxyStatus = proxyError.ProxyStatus
-			failure.cause = proxyError
-			return nil, failure
-		}
-		return nil, failure(TCP, "connection failed", false)
-	}
-	tlsConn := tls.Client(conn, c.tls)
-	if err := tlsConn.HandshakeContext(dialCtx); err != nil {
-		_ = conn.Close()
-		if dialCtx.Err() != nil {
-			return nil, contextFailure(dialCtx.Err(), false)
-		}
-		return nil, failure(TLS, "certificate verification or handshake failed", false)
-	}
-	if tlsConn.ConnectionState().NegotiatedProtocol != "h2" {
-		_ = conn.Close()
-		return nil, failure(TLS, "ALPN h2 required", false)
+		return nil, err
 	}
 	s := newSession(tlsConn, c.cfg)
+	s.transport = "h2"
+	if reason != "" {
+		s.transport = "wss"
+		s.reason = reason
+	}
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
-		_ = conn.Close()
+		_ = tlsConn.Close()
 		return nil, failure(Closed, "client closed", false)
 	}
 	c.sessions = append(c.sessions, s)

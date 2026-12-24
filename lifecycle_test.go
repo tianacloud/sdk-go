@@ -1,11 +1,13 @@
 package tiana
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -35,6 +37,14 @@ func TestTLSVerification(t *testing.T) {
 			config.MaxVersion = tc.version
 			config.NextProtos = tc.alpn
 			s := listenTest(t, config, func(conn *tls.Conn) {
+				if tc.alpn == nil {
+					// The retry must only carry an HTTP/1.1 Upgrade, never H2 or credentials.
+					req, err := http.ReadRequest(bufio.NewReader(conn))
+					if err == nil && (req.Method != "GET" || req.URL.Path != nativePath || req.Header.Get("Proxy-Authorization") != "") {
+						t.Error("unexpected fallback request")
+					}
+					return
+				}
 				p := newPeer(t, conn, 65535)
 				if p == nil {
 					return

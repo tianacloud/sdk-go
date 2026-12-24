@@ -68,7 +68,7 @@ func TestGatewaySnapshot(t *testing.T) {
 		{"unavailable", ready["POLICY_UNAVAILABLE"], nil, 503, "POLICY_UNAVAILABLE", "", tiana.HranaHTTP},
 	}
 
-	for _, profile := range []tiana.Profile{tiana.HranaWebSocket, tiana.MySQL, tiana.PostgreSQL, tiana.Git} {
+	for _, profile := range []tiana.Profile{tiana.HranaWebSocket, tiana.MySQL, tiana.PostgreSQL, tiana.Git, tiana.TianaHTTP} {
 		for _, base := range cases[:2] {
 			base.name += "/" + string(profile)
 			base.profile = profile
@@ -90,99 +90,104 @@ func TestGatewaySnapshot(t *testing.T) {
 		tc.name, tc.address, tc.code, tc.status, tc.mode = item.name, ready[item.name], item.code, item.status, ""
 		cases = append(cases, tc)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.address == "" {
-				t.Fatal("missing fixture address")
+	for _, wss := range []bool{false, true} {
+		for _, tc := range cases {
+			if wss {
+				tc.name = "wss/" + tc.name
 			}
-			c, err := tiana.NewClient(tiana.Config{Endpoint: ready["endpoint"], DialAddress: tc.address, Token: tc.token, RootCAs: roots})
+			t.Run(tc.name, func(t *testing.T) {
+				if tc.address == "" {
+					t.Fatal("missing fixture address")
+				}
+				c, err := tiana.NewClient(tiana.Config{ForceWSS: wss, Endpoint: ready["endpoint"], DialAddress: tc.address, Token: tc.token, RootCAs: roots})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.Close()
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				stream, err := c.Connect(ctx, tc.profile)
+				if tc.status != 200 {
+					var e *tiana.Error
+					if !errors.As(err, &e) || e.Status != tc.status || e.Code != tc.code || e.Committed || e.Retryable() != (tc.status == 503 || tc.status == 429 || tc.code == "ACTIVATION_TIMEOUT") {
+						t.Fatalf("wrong refusal: %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stream.Close()
+				if stream.Metadata().AuthMode != tc.mode {
+					t.Fatal("auth mode mismatch")
+				}
+				greeting := make([]byte, len(ready["greeting"]))
+				if _, err := io.ReadFull(stream, greeting); err != nil {
+					t.Fatal(err)
+				}
+				if string(greeting) != ready["greeting"] {
+					t.Fatal("greeting mismatch")
+				}
+				payload := bytes.Repeat([]byte("go-native\x00\xff"), 32768)
+				done := make(chan error, 1)
+				go func() {
+					_, err := stream.Write(payload)
+					if err == nil {
+						err = stream.CloseWrite()
+					}
+					done <- err
+				}()
+				got, err := io.ReadAll(stream)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(got, append(payload, []byte(ready["eof_tail"])...)) {
+					t.Fatalf("echo/half-close mismatch: %d bytes", len(got))
+				}
+				t.Logf("fixed Gateway: %s, %d payload bytes, greeting and post-END_STREAM tail verified", tc.mode, len(payload))
+			})
+		}
+		t.Run("cancel_isolation", func(t *testing.T) {
+			c, err := tiana.NewClient(tiana.Config{ForceWSS: wss, Endpoint: ready["endpoint"], DialAddress: ready["anonymous_address"], RootCAs: roots})
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer c.Close()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			stream, err := c.Connect(ctx, tc.profile)
-			if tc.status != 200 {
-				var e *tiana.Error
-				if !errors.As(err, &e) || e.Status != tc.status || e.Code != tc.code || e.Committed || e.Retryable() != (tc.status == 503 || tc.status == 429 || tc.code == "ACTIVATION_TIMEOUT") {
-					t.Fatalf("wrong refusal: %v", err)
-				}
-				return
-			}
+			first, err := c.Connect(ctx, tiana.HranaHTTP)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer stream.Close()
-			if stream.Metadata().AuthMode != tc.mode {
-				t.Fatal("auth mode mismatch")
-			}
-			greeting := make([]byte, len(ready["greeting"]))
-			if _, err := io.ReadFull(stream, greeting); err != nil {
-				t.Fatal(err)
-			}
-			if string(greeting) != ready["greeting"] {
-				t.Fatal("greeting mismatch")
-			}
-			payload := bytes.Repeat([]byte("go-native\x00\xff"), 32768)
-			done := make(chan error, 1)
-			go func() {
-				_, err := stream.Write(payload)
-				if err == nil {
-					err = stream.CloseWrite()
-				}
-				done <- err
-			}()
-			got, err := io.ReadAll(stream)
+			siblingCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			second, err := c.Connect(siblingCtx, tiana.HranaHTTP)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := <-done; err != nil {
+			defer second.Close()
+			for _, stream := range []*tiana.Tunnel{first, second} {
+				if _, err := io.ReadFull(stream, make([]byte, len(ready["greeting"]))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cancel()
+			if _, err := first.Read(make([]byte, 1)); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancel error: %v", err)
+			}
+			if _, err := second.Write([]byte("alive")); err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(got, append(payload, []byte(ready["eof_tail"])...)) {
-				t.Fatalf("echo/half-close mismatch: %d bytes", len(got))
+			if err := second.CloseWrite(); err != nil {
+				t.Fatal(err)
 			}
-			t.Logf("fixed Gateway: %s, %d payload bytes, greeting and post-END_STREAM tail verified", tc.mode, len(payload))
+			got, err := io.ReadAll(second)
+			if err != nil || string(got) != "alive"+ready["eof_tail"] {
+				t.Fatal("sibling affected", err)
+			}
 		})
 	}
-	t.Run("cancel_isolation", func(t *testing.T) {
-		c, err := tiana.NewClient(tiana.Config{Endpoint: ready["endpoint"], DialAddress: ready["anonymous_address"], RootCAs: roots})
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer c.Close()
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		first, err := c.Connect(ctx, tiana.HranaHTTP)
-		if err != nil {
-			t.Fatal(err)
-		}
-		siblingCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		defer stop()
-		second, err := c.Connect(siblingCtx, tiana.HranaHTTP)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer second.Close()
-		for _, stream := range []*tiana.Tunnel{first, second} {
-			if _, err := io.ReadFull(stream, make([]byte, len(ready["greeting"]))); err != nil {
-				t.Fatal(err)
-			}
-		}
-		cancel()
-		if _, err := first.Read(make([]byte, 1)); !errors.Is(err, context.Canceled) {
-			t.Fatalf("cancel error: %v", err)
-		}
-		if _, err := second.Write([]byte("alive")); err != nil {
-			t.Fatal(err)
-		}
-		if err := second.CloseWrite(); err != nil {
-			t.Fatal(err)
-		}
-		got, err := io.ReadAll(second)
-		if err != nil || string(got) != "alive"+ready["eof_tail"] {
-			t.Fatal("sibling affected", err)
-		}
-	})
 }
