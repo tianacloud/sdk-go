@@ -259,24 +259,22 @@ func (c *Client) Do(ctx context.Context, r Request) (response *Response, err err
 		return fail()
 	}
 	var meta struct {
-		Version    int      `json:"metadata_version"`
-		RequestID  string   `json:"request_id"`
-		Status     int      `json:"status"`
-		StatusText string   `json:"status_text"`
-		Headers    []Header `json:"headers"`
-		BodyLength *int64   `json:"body_length"`
+		Version    int             `json:"metadata_version"`
+		RequestID  string          `json:"request_id"`
+		Status     int             `json:"status"`
+		StatusText *string         `json:"status_text"`
+		Headers    []Header        `json:"headers"`
+		BodyLength json.RawMessage `json:"body_length"`
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.DisallowUnknownFields()
-	if d.Decode(&meta) != nil || d.Decode(new(any)) != io.EOF || meta.Version != 1 || meta.RequestID != r.RequestID || meta.Status < 200 || meta.Status > 599 || meta.Headers == nil || len(meta.Headers) > 128 || len(meta.StatusText) > 128 || !asciiStatusText(meta.StatusText) || meta.BodyLength != nil && (*meta.BodyLength < 0 || *meta.BodyLength > MaxBody) {
+	if json.Unmarshal(raw, &meta) != nil || meta.Version != 1 || meta.RequestID != r.RequestID || meta.Status < 200 || meta.Status > 599 || meta.Headers == nil || len(meta.Headers) > 128 || meta.StatusText == nil || len(*meta.StatusText) > 128 || !asciiStatusText(*meta.StatusText) {
 		return fail()
 	}
-	canonical, canonicalErr := canonicalJSON(meta)
-	if canonicalErr != nil || !bytes.Equal(canonical, raw) {
+	var bodyLength *int64
+	if json.Unmarshal(meta.BodyLength, &bodyLength) != nil || bodyLength != nil && (*bodyLength < 0 || *bodyLength > MaxBody) {
 		return fail()
 	}
 	if r.Method == "HEAD" || meta.Status == 204 || meta.Status == 205 || meta.Status == 304 {
-		if meta.BodyLength == nil || *meta.BodyLength != 0 {
+		if bodyLength == nil || *bodyLength != 0 {
 			return fail()
 		}
 	}
@@ -292,11 +290,11 @@ func (c *Client) Do(ctx context.Context, r Request) (response *Response, err err
 	}
 	if length := headers.Get("Content-Length"); length != "" && r.Method != "HEAD" && meta.Status != 304 {
 		declared, _ := strconv.ParseInt(length, 10, 64)
-		if meta.BodyLength != nil && *meta.BodyLength != declared {
+		if bodyLength != nil && *bodyLength != declared {
 			return fail()
 		}
 	}
-	responseBody := &boundedBody{body: res.Body, remaining: meta.BodyLength, requestID: r.RequestID}
+	responseBody := &boundedBody{body: res.Body, remaining: bodyLength, requestID: r.RequestID}
 	if r.Method == "HEAD" || meta.Status == 204 || meta.Status == 205 || meta.Status == 304 {
 		var probe [1]byte
 		if n, err := responseBody.Read(probe[:]); n != 0 || err != io.EOF {

@@ -95,7 +95,7 @@ func TestFrameBodyIntegrityAndBounds(t *testing.T) {
 // This literal vector does not use the client's encoder or decoder helpers.
 func TestLiteralFramingAndHeadIntegrity(t *testing.T) {
 	const requestJSON = `{"metadata_version":1,"request_id":"golden","protocol":"tiana-http","method":"HEAD","path_query":"/a?x=1&y=2","headers":[],"body_length":0}`
-	const responseJSON = `{"metadata_version":1,"request_id":"golden","status":200,"status_text":"OK","headers":[{"name":"content-encoding","value":"gzip"},{"name":"content-length","value":"42"}],"body_length":0}`
+	const responseJSON = `{"metadata_version":1,"request_id":"golden","status":200,"status_text":"OK","headers":[{"name":"content-encoding","value":"gzip","extra":true},{"name":"content-length","value":"42"}],"body_length":0,"future":{"ok":true}}`
 	for _, trailing := range []bool{false, true} {
 		t.Run(map[bool]string{false: "valid", true: "trailing-body"}[trailing], func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
