@@ -5,7 +5,8 @@
 // New requires an explicit MGR origin. DefaultOrigin reads TIANA_API_ORIGIN
 // and returns empty when it is unset or blank. There is no
 // compiled deployment address. By default, account and InstanceToken files use
-// $XDG_CONFIG_HOME/tiana, or ~/.config/tiana when XDG_CONFIG_HOME is unset.
+// $TIANA_CLI_HOME directly when set (an absolute directory is required),
+// otherwise $XDG_CONFIG_HOME/tiana or ~/.config/tiana when XDG_CONFIG_HOME is empty.
 // Store paths and JSON formats match the existing CLI; no migration is needed.
 // Callers may supply a CredentialStore to avoid filesystem-backed accounts.
 //

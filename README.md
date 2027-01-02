@@ -17,8 +17,9 @@ not read `TIANA_FROM`. Existing transactions and refreshes keep their own contex
 
 The separate [`auth` package](docs/authentication.md) owns MGR login, refresh,
 logout, account credentials and saved InstanceToken lookup, shared with the CLI.
-It reads the existing `~/.config/tiana` files (or XDG_CONFIG_HOME) without a
-format migration. Supply the MGR origin explicitly or through the documented
+It reads files directly from an absolute `TIANA_CLI_HOME` when selected, then
+uses `$XDG_CONFIG_HOME/tiana` or `~/.config/tiana` when unset. No migration is
+needed. Supply the MGR origin explicitly or through the documented
 environment variables; no deployment origin is built into the SDK.
 The root CONNECT client does not implicitly read these files or initiate login.
 See the package guide for usage, authorization boundaries and store concurrency.

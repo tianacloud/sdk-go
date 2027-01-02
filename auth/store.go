@@ -156,13 +156,19 @@ func NewCredentialStore(origin string) (CredentialStore, error) {
 func DefaultCredentialPath() (string, error) {
 	directory, err := credentialDirectory()
 	if err != nil {
-		return "", errors.New("resolve credential directory")
+		return "", fmt.Errorf("resolve credential directory: %w", err)
 	}
 	return filepath.Join(directory, credentialsFileName), nil
 }
 
 // credentialDirectory uses the same local configuration path on every platform.
 func credentialDirectory() (string, error) {
+	if directory, ok := os.LookupEnv("TIANA_CLI_HOME"); ok {
+		if !filepath.IsAbs(directory) {
+			return "", errors.New("TIANA_CLI_HOME requires an absolute directory")
+		}
+		return filepath.Clean(directory), nil
+	}
 	if directory := os.Getenv("XDG_CONFIG_HOME"); directory != "" {
 		return filepath.Join(directory, "tiana"), nil
 	}

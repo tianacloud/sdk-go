@@ -12,8 +12,9 @@ Tiana v1 CONNECT 的原生 Go 传输库，模块路径为
 ## 账户鉴权
 
 独立的 [`auth` 包](docs/authentication.md) 与 CLI 共用 MGR 登录、刷新、
-退出登录、账户凭据和已保存 InstanceToken 的查询逻辑。它兼容现有的
-`~/.config/tiana` 文件（也支持 XDG_CONFIG_HOME），无需迁移存储格式。
+退出登录、账户凭据和已保存 InstanceToken 的查询逻辑。设置 `TIANA_CLI_HOME` 时，
+SDK 直接使用该绝对目录。未设置时沿用 `$XDG_CONFIG_HOME/tiana` 或
+`~/.config/tiana`，无需迁移存储格式。
 通过参数或文档中说明的环境变量指定 MGR 地址；SDK 不内置部署地址。
 根包的 CONNECT 客户端不会隐式读取这些文件或发起登录。
 具体用法、授权边界和存储并发约束见鉴权指南。

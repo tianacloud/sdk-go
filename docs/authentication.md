@@ -58,10 +58,18 @@ it has no effect on CONNECT TLS verification.
 
 ## Existing local files
 
-Default paths are `$XDG_CONFIG_HOME/tiana/credentials.json` and
-`$XDG_CONFIG_HOME/tiana/instance-tokens.json`, or `~/.config/tiana/...` when
-XDG_CONFIG_HOME is unset. This deliberately preserves the CLI's path across
-platforms, rather than substituting an OS-specific configuration directory.
+When `TIANA_CLI_HOME` is present, the default stores resolve `credentials.json`
+and `instance-tokens.json` directly under that absolute directory. Empty and
+relative values fail closed. Explicit store paths still take precedence.
+When unset, the directory remains `$XDG_CONFIG_HOME/tiana` or `~/.config/tiana`
+when XDG_CONFIG_HOME is empty. No files are copied or searched in other profiles.
+
+Set `auth.Config.ExpectedTenantID` to require an exact tenant for an account
+client. A different or absent tenant returns `auth.ErrTenantMismatch` before
+using the credential. The same rule applies to login results, refresh and 401
+retries, including a replacement read while holding the file lock. Leave this
+field empty for ordinary account selection. Callers control this option explicitly.
+The SDK does not read the CLI's tenant environment variable.
 JSON keys, field names, timestamps and Unix-second token expiry (`-1` means
 unlimited) remain unchanged. Existing users need no login or file migration.
 
