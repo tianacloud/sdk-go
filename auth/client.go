@@ -30,7 +30,6 @@ const (
 
 var (
 	ErrAuthenticationRequired = errors.New("authentication required")
-	ErrTenantMismatch         = errors.New("credential does not match the expected space")
 	ErrTransactionExpired     = errors.New("authentication transaction expired")
 	ErrTransactionDenied      = errors.New("authentication transaction denied")
 	ErrTransactionCompleted   = errors.New("authentication transaction completed")
@@ -41,9 +40,6 @@ var (
 // path, if any, is preserved for local reverse proxies.
 type Config struct {
 	Origin string
-	// ExpectedTenantID, when nonempty, restricts this client to credentials
-	// for that tenant, including during login, refresh and 401 retries.
-	ExpectedTenantID string
 	// AcquisitionSource describes the first-registration channel of new transactions.
 	AcquisitionSource string
 	// HTTPClient supplies transport, timeout and cookie policy. The client is
@@ -69,7 +65,6 @@ type Client struct {
 	origin            *url.URL
 	http              *http.Client
 	store             CredentialStore
-	expectedTenantID  string
 	output            io.Writer
 	pollInterval      time.Duration
 	now               func() time.Time
@@ -160,7 +155,6 @@ func NewWithConfig(config Config) (*Client, error) {
 	return &Client{
 		origin: parsed, http: config.HTTPClient, store: config.Store, output: config.Output,
 		onRequestID:       config.OnRequestID,
-		expectedTenantID:  config.ExpectedTenantID,
 		acquisitionSource: config.AcquisitionSource,
 		pollInterval:      config.PollInterval, now: config.Now, sleep: config.Sleep,
 		hostname: config.Hostname, platform: config.Platform, nonInteractive: config.NonInteractive, credentialGate: make(chan struct{}, 1),
@@ -479,7 +473,7 @@ func (c *Client) loadCredential(ctx context.Context) (Credential, error) {
 	// FileStore reads are already atomic, bounded and side-effect free. Do not
 	// create a directory/lock for a read of missing credentials.
 	if _, ok := c.store.(*FileStore); ok {
-		return c.scopedStore(c.store).Load()
+		return c.store.Load()
 	}
 	var credential Credential
 	err := c.withCredentialLock(ctx, func(store CredentialStore) error {
@@ -518,41 +512,12 @@ func (c *Client) Refresh(ctx context.Context) (Credential, error) {
 	return c.refresh(ctx, credential)
 }
 
-// Install the guard inside the lock so the original FileStore retains its
-// interprocess refresh transaction. Every replacement must pass the same guard.
-type tenantStore struct {
-	CredentialStore
-	tenantID string
-}
-
-func (s tenantStore) Load() (Credential, error) {
-	credential, err := s.CredentialStore.Load()
-	if err == nil && credential.User.TenantID != s.tenantID {
-		return Credential{}, ErrTenantMismatch
-	}
-	return credential, err
-}
-
-func (s tenantStore) Save(credential Credential) error {
-	if credential.User.TenantID != s.tenantID {
-		return ErrTenantMismatch
-	}
-	return s.CredentialStore.Save(credential)
-}
-
-func (c *Client) scopedStore(store CredentialStore) CredentialStore {
-	if c.expectedTenantID == "" {
-		return store
-	}
-	return tenantStore{store, c.expectedTenantID}
-}
-
 // withCredentialLock serializes this client's custom store or, for FileStore,
 // all cooperating processes sharing the account file. The callback uses an
 // unlocked adapter so refresh can atomically reload/rotate/persist.
 func (c *Client) withCredentialLock(ctx context.Context, fn func(CredentialStore) error) error {
 	if store, ok := c.store.(*FileStore); ok {
-		return store.withLock(ctx, func(locked CredentialStore) error { return fn(c.scopedStore(locked)) })
+		return store.withLock(ctx, fn)
 	}
 	wait, cancel := context.WithTimeout(ctx, lockWaitTimeout)
 	defer cancel()
@@ -565,7 +530,7 @@ func (c *Client) withCredentialLock(ctx context.Context, fn func(CredentialStore
 	case <-wait.Done():
 		return wait.Err()
 	}
-	return fn(c.scopedStore(c.store))
+	return fn(c.store)
 }
 
 func (c *Client) refresh(ctx context.Context, previous Credential) (Credential, error) {
@@ -618,10 +583,7 @@ func (c *Client) refresh(ctx context.Context, previous Credential) (Credential, 
 		}
 		return store.Save(credential)
 	})
-	if err != nil {
-		return Credential{}, err
-	}
-	return credential, nil
+	return credential, err
 }
 func sameCredentialVersion(a, b Credential) bool {
 	return a.AccessToken == b.AccessToken && a.RefreshToken == b.RefreshToken && a.ExpiresAt.Equal(b.ExpiresAt)

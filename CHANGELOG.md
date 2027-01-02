@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.7.0
+
+- Select a separate account and InstanceToken directory with an absolute
+  `TIANA_CLI_HOME`. Unset it to keep the existing XDG or home directory.
+  The SDK leaves credentials in other directories untouched.
+- Accept additional fields in Fetch response metadata.
+
 ## v1.5.0
 
 - Add `cron.HandlerFunc` for signed scheduled and manual Function calls. Verify

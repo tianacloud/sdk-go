@@ -64,12 +64,6 @@ relative values fail closed. Explicit store paths still take precedence.
 When unset, the directory remains `$XDG_CONFIG_HOME/tiana` or `~/.config/tiana`
 when XDG_CONFIG_HOME is empty. No files are copied or searched in other profiles.
 
-Set `auth.Config.ExpectedTenantID` to require an exact tenant for an account
-client. A different or absent tenant returns `auth.ErrTenantMismatch` before
-using the credential. The same rule applies to login results, refresh and 401
-retries, including a replacement read while holding the file lock. Leave this
-field empty for ordinary account selection. Callers control this option explicitly.
-The SDK does not read the CLI's tenant environment variable.
 JSON keys, field names, timestamps and Unix-second token expiry (`-1` means
 unlimited) remain unchanged. Existing users need no login or file migration.
 

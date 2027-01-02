@@ -325,10 +325,8 @@ both transports with a matching Gateway before publication.
 Resolve built-in account and InstanceToken paths under an explicit absolute
 TIANA_CLI_HOME, then the existing XDG/home defaults when unset. Do not probe,
 migrate or delete data outside the selected directory. Custom stores keep
-their explicit paths. Config.ExpectedTenantID optionally restricts account
-credentials, including locked refresh reloads, replacement credentials and
-401 retries. A mismatch fails without retry or alternate tenant selection.
+their explicit paths.
 Preserve the original FileStore interprocess locking and request count.
 Test independent profiles, invalid paths and concurrent account changes.
 Rollback leaves files intact and requires callers to stop relying on profile
-selection and tenant guarding before using an older release.
+selection before using an older release.
